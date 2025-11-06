@@ -1,0 +1,470 @@
+{% load static %}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/4.7.0/css/font-awesome.min.css">
+    <title>{{ user.role|upper }} Dashboard - Training Management Portal</title>
+
+    <!-- Bootstrap CSS -->
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css">
+
+    <style>
+        body {
+            background: url("{% static 'images/bg_blur.jpg' %}") no-repeat center center fixed;
+            background-size: cover;
+            backdrop-filter: blur(6px);
+            margin: 0;
+            padding: 0;
+            min-height: 100vh;
+            display: flex;
+            flex-direction: column;
+        }
+        .navbar { background-color: #fff3cd !important; padding: 6px 15px; }
+        .navbar-brand { font-weight: bold; color: #000 !important; cursor: pointer; }
+        .nav-link { color: #000 !important; padding: 6px 12px; border-radius: 6px; margin: 0 4px; transition: 0.3s; }
+        .nav-link:hover { background-color: #ff6600; color: #fff !important; }
+
+        /* Dashboard Layout */
+        .dashboard { flex: 1; display: flex; height: calc(100vh - 60px); overflow: hidden; }
+        .sidebar { width: 220px; background: rgba(255, 255, 255, 0.95); border-right: 2px solid #ddd; padding: 15px; }
+        .sidebar h5 { margin-bottom: 20px; font-weight: bold; color: #333; }
+
+        /* NEW: small styles for collapsible group (surgical addition) */
+        .group-header {
+            display:flex;
+            align-items:center;
+            justify-content:space-between;
+            padding:8px 10px;
+            background:#f8f9fa;
+            border-radius:6px;
+            cursor:pointer;
+            margin-bottom:8px;
+            user-select:none;
+        }
+        .group-header:hover { background:#ff6600; color:#fff; }
+        .caret { transition: transform .18s ease; font-size:12px; }
+        .caret.open { transform: rotate(90deg); }
+
+        .submenu { display:none; margin-top:6px; margin-left:6px; }
+        .submenu.show { display:block; }
+        .submenu a { display:block; padding:8px; margin-bottom:6px; background:#f8f9fa; border-radius:6px; text-decoration:none; color:#000; }
+        .submenu a:hover { background:#ff6600; color:#fff; }
+
+        .content { flex: 1; padding: 20px; background: rgba(255, 255, 255, 0.95); overflow-y: auto; position: relative; }
+        footer { background: #222; color: #fff; text-align: center; padding: 8px; }
+
+        /* fix for sticky header overlap (if fragments use sticky table headers) */
+        .content .table thead th { z-index: 6; position: sticky; top: 0; }
+
+        /* small helper to avoid hidden-backdrop stuck */
+        .modal-backdrop.show { opacity: 0.45; }
+
+        /* === Collapsible sidebar styles (surgical, minimal) === */
+        /* when collapsed, hide the sidebar visually without changing markup order */
+        .sidebar.collapsed {
+            width: 0 !important;
+            padding-left: 0 !important;
+            padding-right: 0 !important;
+            border-right: 0 !important;
+            overflow: hidden !important;
+        }
+        /* ensure content fills space when sidebar collapsed (no layout shift on small screens) */
+        @media (min-width: 0px) {
+            .sidebar, .content { transition: width 180ms ease, margin-left 180ms ease, padding 180ms ease; }
+        }
+        /* optional: small visual for collapsed state - show a thin divider */
+        .sidebar.collapsed + .content { /* no-op but keeps selector available if needed */ }
+        /* keep collapse toggle focus-visible outline tidy */
+        .sidebar-collapse-btn { margin-left: 8px; }
+        .btn-flat.btn-info {
+          background-color: #00c0ef;
+          border: none;
+          color: white;
+          transition: background 0.2s ease;
+        }
+        .btn-flat.btn-info:hover {
+          background-color: #00a7d0;
+        }
+    </style>
+</head>
+<body>
+
+    <!-- Navbar -->
+    <nav class="navbar navbar-expand-lg">
+        <div class="container-fluid">
+            <!-- Dashboard link: route according to user.role (safe, minimal change) -->
+            {% if user.is_authenticated %}
+              {% with role_lower=user.role|default:""|lower %}
+                {% if role_lower == "smmu" %}
+                  <a class="navbar-brand" href="{% url 'smmu_dashboard' %}">{{ user.role|upper }} Dashboard</a>
+                {% elif role_lower == "bmmu" %}
+                  <a class="navbar-brand" href="{% url 'bmmu_dashboard' %}">{{ user.role|upper }} Dashboard</a>
+                {% else %}
+                  <a class="navbar-brand" href="{% url 'dashboard' %}">{{ user.role|upper }} Dashboard</a>
+                {% endif %}
+              {% endwith %}
+            {% else %}
+              <span class="navbar-brand">Dashboard</span>
+            {% endif %}
+
+            <!-- Collapsible sidebar toggle button (surgical addition; small & unobtrusive) -->
+            <button id="toggleSidebarBtn" class="btn btn-sm btn-outline-secondary sidebar-collapse-btn" type="button" aria-controls="sidebar" aria-expanded="true" title="Toggle Applications panel">
+              ☰
+            </button>
+
+            <div class="ms-auto d-flex align-items-center">
+                <span class="me-3 fw-bold">👤 {{ user.username }} ({{ user.role|upper }})</span>
+                <a href="{% url 'custom_logout' %}" class="nav-link d-inline">Logout</a>
+            </div>
+        </div>
+    </nav>
+
+    <!-- Dashboard -->
+    <div class="dashboard">
+        <!-- Sidebar (SURGICAL CHANGE: dropdown group added, original create link preserved) -->
+        <div class="sidebar" id="sidebar" role="complementary" aria-label="Applications sidebar" aria-hidden="false">
+            <h5>Applications</h5>
+
+            <!-- Collapsible group header -->
+            <div class="group-header" id="tms-header" role="button" tabindex="0" aria-expanded="false" aria-controls="tms-submenu">
+                <span>Training Management System</span>
+                <span class="caret" id="tms-caret"><span style='font-size:20px;'>&#8594;</span></span>
+            </div>
+
+            <!-- Submenu: NOTE - first item preserves original behaviour calling loadContent('tms') -->
+            <div class="submenu" id="tms-submenu" aria-hidden="true">
+                {% if user.is_authenticated %}
+                  {% with role_lower=user.role|default:""|lower %}
+                    {% if role_lower == "smmu" %}
+                      <a href="{% url 'smmu_training_requests' %}">1. View all Trainings</a>
+                    {% else %}
+                      <a href="#" onclick="loadContent('tms'); return false;">1. Create Training Request</a>
+                    {% endif %}
+                  {% endwith %}
+                {% else %}
+                  <span class="navbar-brand">Dashboard</span>
+                {% endif %}
+                {% if user.is_authenticated %}
+                  {% with role_lower=user.role|default:""|lower %}
+                    {% if role_lower == "smmu" %}
+                      <a href="{% url 'smmu_create_partner_target' %}">2. Training Partner Assignment</a>
+                    {% elif role_lower == "bmmu" %}
+                      <a href="{% url 'bmmu_trainings_list' %}">2. All trainings list</a>
+                    {% else %}
+                      <a href="{% url 'dmmu_training_requests' %}">2. All trainings list</a>
+                    {% endif %}
+                  {% endwith %}
+                {% else %}
+                  <span class="navbar-brand">Dashboard</span>
+                {% endif %}
+                <a href="#" onclick="loadContent('tms/beneficiaries'); return false;">3. Beneficiaries Trained</a>
+            </div>
+            
+            <!-- other links unchanged -->
+            <div class="group-header" role="button" tabindex="0">
+                <span>Beneficiary Management</span>
+            </div>
+
+            <div class="group-header" role="button" tabindex="0">
+                <span>Payments Portal</span>
+            </div>
+
+            <div class="group-header" id="tms-header-reports" role="button" tabindex="0" aria-expanded="false" aria-controls="reports-submenu">
+                <span>Reports</span>
+                <span class="caret" id="reports-caret"><span style='font-size:20px;'>&#8594;</span></span>
+            </div>
+
+            <!-- Submenu: NOTE - keeps original behaviour -->
+            <div class="submenu" id="reports-submenu" aria-hidden="true">
+                <a href="#">1. Date wise Batches</a>
+                <a href="#">2. Complete Training Reports</a>
+                <a href="#">3. Batch Closure Reports</a>
+            </div>
+
+        </div>
+
+        <!-- Content Area -->
+        <div class="content" id="content-area">
+            {% if default_content %}
+                {{ default_content|safe }}
+            {% else %}
+                <h4>Welcome, {{ user.first_name }} {{ user.last_name }}</h4>
+                <p>Select an application from the left to begin.</p>
+            {% endif %}
+        </div>
+    </div>
+
+    <!-- Footer -->
+    <footer>
+        <p>&copy; 2025 Training Management Portal. All Rights Reserved.</p>
+    </footer>
+
+    <!-- Bootstrap JS bundle -->
+    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/js/bootstrap.bundle.min.js"></script>
+
+    <script>
+    /**
+    * Minimal toggle script for the TMS dropdown.
+    * Kept tiny and completely separate from existing functions.
+    */
+    (function(){
+      const header = document.getElementById('tms-header');
+      const submenu = document.getElementById('tms-submenu');
+      const caret = document.getElementById('tms-caret');
+
+      function setOpen(open) {
+        if (open) {
+          submenu.classList.add('show');
+          caret.classList.add('open');
+          header.setAttribute('aria-expanded','true');
+          submenu.setAttribute('aria-hidden','false');
+        } else {
+          submenu.classList.remove('show');
+          caret.classList.remove('open');
+          header.setAttribute('aria-expanded','false');
+          submenu.setAttribute('aria-hidden','true');
+        }
+      }
+
+      if (header) {
+        header.addEventListener('click', function(e){
+          setOpen(!submenu.classList.contains('show'));
+        });
+
+        header.addEventListener('keydown', function(e){
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            setOpen(!submenu.classList.contains('show'));
+          } else if (e.key === 'ArrowRight') {
+            setOpen(true);
+          } else if (e.key === 'ArrowLeft') {
+            setOpen(false);
+          }
+        });
+
+        // Expose for manual control if needed (optional)
+        window.openTmsMenu = () => setOpen(true);
+        window.closeTmsMenu = () => setOpen(false);
+      }
+
+      // reports submenu small toggle
+      const reportsHeader = document.getElementById('tms-header-reports');
+      const reportsSub = document.getElementById('reports-submenu');
+      const reportsCaret = document.getElementById('reports-caret');
+      if (reportsHeader) {
+        reportsHeader.addEventListener('click', () => {
+          const open = reportsSub.classList.contains('show');
+          if (open) {
+            reportsSub.classList.remove('show');
+            reportsCaret.classList.remove('open');
+            reportsHeader.setAttribute('aria-expanded','false');
+            reportsSub.setAttribute('aria-hidden','true');
+          } else {
+            reportsSub.classList.add('show');
+            reportsCaret.classList.add('open');
+            reportsHeader.setAttribute('aria-expanded','true');
+            reportsSub.setAttribute('aria-hidden','false');
+          }
+        });
+      }
+    })();
+    </script>
+
+    <script>
+    /**
+    * Remove stray bootstrap modal backdrops and modal-open class.
+    * Call this whenever you suspect leftover modal artifacts are blocking interaction.
+    */
+    function cleanupModalArtifacts() {
+      // remove any leftover backdrops
+      document.querySelectorAll('.modal-backdrop').forEach(el => el.remove());
+      // ensure body doesn't keep modal-open (restores scrolling)
+      document.body.classList.remove('modal-open');
+      // ensure no modal remains marked as shown
+      document.querySelectorAll('.modal.show').forEach(m => m.classList.remove('show'));
+    }
+
+    /**
+    * Execute inline <script> tags found inside a container.
+    * External scripts (with src) will be appended to body (and fetched).
+    * Inline scripts will be appended as text nodes and executed.
+    */
+    function executeInlineScripts(container) {
+      try {
+        const scripts = Array.from(container.querySelectorAll('script'));
+        scripts.forEach(oldScript => {
+          const newScript = document.createElement('script');
+          if (oldScript.type) newScript.type = oldScript.type;
+          if (oldScript.src) {
+            // external script -> let browser fetch it
+            newScript.src = oldScript.src;
+            newScript.async = false;
+            document.body.appendChild(newScript);
+          } else {
+            // inline script -> copy content
+            newScript.textContent = oldScript.textContent;
+            document.body.appendChild(newScript);
+          }
+        });
+      } catch (e) {
+        console.warn('executeInlineScripts failed', e);
+      }
+    }
+
+    /**
+    * Replace #content-area with provided HTML fragment, execute embedded scripts and call cleanup.
+    * This is used after successfully fetching an AJAX fragment.
+    */
+    function replaceContentWithHtml(html) {
+      const content = document.getElementById('content-area');
+      if (!content) return;
+
+      // use a temp container to safely extract scripts
+      const tmp = document.createElement('div');
+      tmp.innerHTML = html;
+
+      // place fragment HTML
+      content.innerHTML = tmp.innerHTML;
+
+      // execute scripts found inside fragment
+      try { executeInlineScripts(content); } catch (e) { console.warn(e); }
+
+      // cleanup any modal artifacts (safety)
+      cleanupModalArtifacts();
+
+      // call fragmentInit if the fragment provided it
+      if (typeof window.fragmentInit === 'function') {
+        try { window.fragmentInit(); } catch (e) { console.warn('fragmentInit error', e); }
+      }
+    }
+
+    /**
+    * Fetch fragment via AJAX (first try given path, then fallback to '/bmmu' prefixed path).
+    * Both attempts send X-Requested-With so server returns fragment-only HTML.
+    * Returns Promise<string> resolved with HTML.
+    */
+    async function fetchFragment(path) {
+      const headers = { 'X-Requested-With': 'XMLHttpRequest' };
+      try {
+        const r = await fetch(path, { headers });
+        if (!r.ok) throw new Error('fetch failed');
+        return await r.text();
+      } catch (err) {
+        // fallback to prefixed path (in case app is mounted under /bmmu/)
+        try {
+          const r2 = await fetch('/bmmu' + path, { headers });
+          if (!r2.ok) throw new Error('fallback failed');
+          return await r2.text();
+        } catch (err2) {
+          throw err2;
+        }
+      }
+    }
+
+    /**
+    * Public helper to load an app fragment into #content-area:
+    * path used: /dashboard/load/<app>/
+    */
+    function loadContent(appName) {
+      const path = `/dashboard/load/${encodeURIComponent(appName)}/`;
+      const content = document.getElementById('content-area');
+      if (!content) return;
+
+      // show loading state
+      content.innerHTML = '<div class="p-4 text-center">Loading...</div>';
+
+      fetchFragment(path)
+        .then(html => replaceContentWithHtml(html))
+        .catch(err => {
+          console.error('loadContent failed', err);
+          content.innerHTML = '<div class="p-4 text-danger">Error loading content. Try refreshing the page.</div>';
+        });
+    }
+
+    /**
+    * When the page initially loads, ensure fragmentInit (if server-injected) is executed,
+    * and ensure any stray modal backdrops are cleaned up.
+    */
+    document.addEventListener('DOMContentLoaded', function() {
+      // remove leftover backdrops/modal-open if any
+      cleanupModalArtifacts();
+
+      // if server rendered default_content included inline fragment code, call its init
+      if (typeof window.fragmentInit === 'function') {
+        try { window.fragmentInit(); } catch (e) { console.warn('fragmentInit raised', e); }
+      }
+    });
+
+    /**
+    * Global safety hooks:
+    * - cleanup when bootstrap triggers hidden.bs.modal
+    * - extra safety when user clicks the 'x' (btn-close) - run cleanup shortly after
+    */
+    document.addEventListener('hidden.bs.modal', cleanupModalArtifacts);
+
+    // Some dynamic fragments can leave the backdrop if close is triggered via custom markup.
+    // Add a small safety call when X is clicked.
+    document.addEventListener('click', function(e){
+      if (e.target && e.target.classList && e.target.classList.contains('btn-close')) {
+        setTimeout(cleanupModalArtifacts, 120);
+      }
+    });
+
+    // Expose helpers for debugging in console
+    window.loadContent = loadContent;
+    window.cleanupModalArtifacts = cleanupModalArtifacts;
+    </script>
+
+    <!-- === Collapsible sidebar toggle script (surgical, minimal) === -->
+    <script>
+    (function(){
+      const toggleBtn = document.getElementById('toggleSidebarBtn');
+      const sidebar = document.getElementById('sidebar');
+
+      if (!toggleBtn || !sidebar) return;
+
+      // read initial state (if you want to persist, can use sessionStorage - kept off by default)
+      let collapsed = false;
+
+      function setCollapsed(val) {
+        collapsed = !!val;
+        if (collapsed) {
+          sidebar.classList.add('collapsed');
+          sidebar.setAttribute('aria-hidden', 'true');
+          toggleBtn.setAttribute('aria-expanded', 'false');
+        } else {
+          sidebar.classList.remove('collapsed');
+          sidebar.setAttribute('aria-hidden', 'false');
+          toggleBtn.setAttribute('aria-expanded', 'true');
+        }
+      }
+
+      toggleBtn.addEventListener('click', function(e){
+        setCollapsed(!collapsed);
+      });
+
+      // keyboard accessibility: allow toggle via Enter/Space when focused
+      toggleBtn.addEventListener('keydown', function(e){
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          setCollapsed(!collapsed);
+        }
+      });
+
+      // close sidebar when clicking outside if it's open (non-intrusive)
+      document.addEventListener('click', function(e){
+        if (!collapsed && sidebar && !sidebar.contains(e.target) && !toggleBtn.contains(e.target)) {
+          // keep behavior subtle: do not auto-close on large screens; only close on narrow screens
+          if (window.innerWidth < 900) setCollapsed(true);
+        }
+      });
+
+      // initialize ARIA state
+      setCollapsed(true);
+      // expose for debugging
+      window.setSidebarCollapsed = setCollapsed;
+    })();
+    </script>
+</body>
+</html>
